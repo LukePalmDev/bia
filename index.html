@@ -20,6 +20,7 @@
   .details dl{grid-template-columns:repeat(2,minmax(0,1fr));overflow-wrap:anywhere}.plot{touch-action:pan-y}
 }
 @media(max-width:360px){header .mark{display:none}.views{gap:0}.entry summary{padding-inline:9px}.label{font-size:9.5px}.tools{padding-inline:9px}}
+.entry.gold{background:#faf6ec;box-shadow:inset 3px 0 #b59957}.goldNote{display:block;color:#715820;font-weight:500}.weighings{margin:8px 0 14px;padding-left:18px}.weighings li{padding:3px 0}
 </style></head><body>
 <header><svg class="mark" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 15h6l4-9 5 16 3-9 2 2h4"/></svg><h1 id="title">Peso</h1><nav class="views" aria-label="Vista"><button id="listTab" aria-pressed="true">Registro</button><button id="trendTab" aria-pressed="false">Andamento</button></nav><span class="headDivider"></span><button id="opts" aria-expanded="false" aria-controls="options"><i>···</i> Opzioni</button></header>
 <div id="loading" role="status">Apertura dell’archivio…</div>
@@ -32,7 +33,7 @@
 
 <script>
 'use strict';
-const $=id=>document.getElementById(id),fmt=(v,d=2)=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:d}).format(v),safe=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),colors=['#647579','#a2998c','#839fa9'],dot=c=>'<i class="dot" style="background:'+c+'"></i>';
+const $=id=>document.getElementById(id),fmt=(v,d=2)=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:d}).format(v),safe=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),colors=['#647579','#a2998c','#839fa9','#ab8948'],dot=c=>'<i class="dot" style="background:'+c+'"></i>';
 let D,M,selected,span=0,filtered=[],end='',begin='',allMetrics=[],graphPoints=[];
 const iso=d=>d.slice(0,10),dayNum=d=>Date.parse(iso(d)+'T00:00:00Z'),shownDate=(d,clock=false)=>{const s=iso(d).split('-').reverse().join('/');return clock&&d.length>10?s+' · '+d.slice(11,19):s};
 function opts(el,rows,v){el.replaceChildren(...rows.map(([k,n])=>new Option(n,k)));el.value=String(v);if(el.selectedIndex<0)el.selectedIndex=0}
@@ -76,7 +77,7 @@ function dailyWeights(rows,weightMetric){
     if(stamp.length===10){undated.push(row);continue}
     if(!eventsByTime.has(stamp))eventsByTime.set(stamp,[]);
     const events=eventsByTime.get(stamp);
-    const match=events.find(e=>Math.abs(e.rows[0][1]-row[1])<=0.00501 &&
+    const match=events.find(e=>e.rows.every(r=>(D.origins[r[2]][0]===3)===(D.origins[row[2]][0]===3)) && Math.abs(e.rows[0][1]-row[1])<=0.00501 &&
       e.rows.every(r=>r[2]!==row[2]||r[1]===row[1]));
     if(match)match.rows.push(row);
     else events.push({day:iso(stamp),rows:[row]});
@@ -93,7 +94,7 @@ function dailyWeights(rows,weightMetric){
   }
   const days=new Map();
   for(const event of events){
-    if(!days.has(event.day))days.set(event.day,{metrics:new Map(),sources:new Set(),count:0});
+    if(!days.has(event.day))days.set(event.day,{metrics:new Map(),sources:new Set(),readings:[],count:0});
     const day=days.get(event.day);
     day.count++;
     // The Withings mirror in Apple Health retains additional decimal places.
@@ -113,6 +114,10 @@ function dailyWeights(rows,weightMetric){
         if(value!==null)values.set(m,value);
       }
     }
+    const first=event.rows[0];
+    const gold=event.rows.find(r=>D.origins[r[2]][0]===3);
+    const original=gold||first;
+    day.readings.push({stamp:weighingTime(original[0]),weight:original[1],source:originName(original),gold:!!gold,values});
     for(const [metric,value] of values){
       if(!day.metrics.has(metric))day.metrics.set(metric,{sum:0,n:0});
       const total=day.metrics.get(metric);
@@ -123,27 +128,33 @@ function dailyWeights(rows,weightMetric){
     const day=days.get(date),averages=new Map();
     for(const [m,{sum,n}] of day.metrics)averages.set(m,{mean:sum/n,n});
     const row=[date,averages.get(weightMetric).mean,null,day.count];
-    row.averages=averages;row.sources=[...day.sources].join(', ');
+    row.readings=day.readings;row.gold=day.readings.some(r=>r.gold);row.averages=averages;row.sources=[...day.sources].join(', ');
     return row;
   });
 }
 function dailyRecord(r){
   const average=(name,unit)=>r.averages.get(M.find(m=>m.name===name && m.unit===unit))?.mean;
-  const summary=cell('Peso',r[1],'kg')+cell('Massa grassa',average('Massa grassa','%'),'%')+
+  const summary=cell(r.gold&&r[3]>1?'Peso medio':'Peso',r[1],'kg')+cell('Massa grassa',average('Massa grassa','%'),'%')+
     cell('Massa magra',average('Massa magra','kg'),'kg')+cell('BMI',average('BMI',''),'',1);
+  const goldLabel=r.readings.filter(v=>v.gold).map(v=>
+    '<small class="goldNote">Gold’s Gym · InBody 270 · '+fmt(v.weight)+' kg</small>').join('');
+  const readings=r.gold?r.readings.map(reading=>{
+    const fat=[...reading.values].find(([m])=>m.name==='Massa grassa'&&m.unit==='%');
+    return '<li'+(reading.gold?' class="goldNote"':'')+'>'+safe(reading.source)+' · '+safe(reading.stamp.slice(11)||'ora non disponibile')+' · '+fmt(reading.weight)+' kg'+(fat?' · '+fmt(fat[1])+'% di grasso':'')+'</li>';
+  }).join(''):'';
   const count=r[3]===1?'1 pesata':r[3]+' pesate';
   const details=[...r.averages].map(([m,{mean,n}])=>
     '<div><dt>'+safe(m.name)+'</dt><dd>'+fmt(mean)+' '+safe(m.unit)+
     (n<r[3]?' <small>('+n+' su '+r[3]+')</small>':'')+'</dd></div>').join('');
-  return '<details class="entry"><summary>'+summary+'<span class="date">'+shownDate(r[0])+
-    '<small>'+count+'</small></span><i class="chev" aria-hidden="true"></i></summary><div class="details"><p>Media giornaliera · '+
-    safe(r.sources)+'</p><dl>'+details+'</dl></div></details>';
+  return '<details class="entry'+(r.gold?' gold':'')+'"><summary>'+summary+'<span class="date">'+shownDate(r[0])+
+    '<small>'+count+'</small>'+goldLabel+'</span><i class="chev" aria-hidden="true"></i></summary><div class="details"><p>Media giornaliera · '+
+    safe(r.sources)+'</p>'+(readings?'<ul class="weighings">'+readings+'</ul>':'')+'<dl>'+details+'</dl></div></details>';
 }
 function record(r){
   if(r.averages)return dailyRecord(r);
   const m=M[selected],brand=D.brands[D.origins[r[2]][0]];
   const cells=cell('Valore',r[1],m.unit)+cell('Archivio',brand)+cell('Campioni',r[3]);
-  return '<details class="entry other"><summary>'+cells+'<span class="date">'+shownDate(r[0],true)+'<small>'+safe(D.origins[r[2]][1])+'</small></span><i class="chev" aria-hidden="true"></i></summary><div class="details"><p>'+safe(originName(r))+' · '+safe(r[0])+'</p><dl><div><dt>'+safe(m.name)+'</dt><dd>'+fmt(r[1],6)+' '+safe(m.unit)+'</dd></div><div><dt>Aggregazione</dt><dd>'+safe(m.mode)+'</dd></div></dl></div></details>';
+  return '<details class="entry other'+(D.origins[r[2]][0]===3?' gold':'')+'"><summary>'+cells+'<span class="date">'+shownDate(r[0],true)+'<small>'+safe(D.origins[r[2]][1])+'</small></span><i class="chev" aria-hidden="true"></i></summary><div class="details"><p>'+safe(originName(r))+' · '+safe(r[0])+'</p><dl><div><dt>'+safe(m.name)+'</dt><dd>'+fmt(r[1],6)+' '+safe(m.unit)+'</dd></div><div><dt>Aggregazione</dt><dd>'+safe(m.mode)+'</dd></div></dl></div></details>';
 }
 function renderNav(){
   const current=trendMode?zoomMonth:(newest[start]?.[0].slice(0,7)||'');
@@ -208,14 +219,26 @@ function bindMinimal(){
   $('monthSelect').onchange=e=>jumpMonth(e.target.value);
   function move(step){start=Math.max(0,start+step);expandedYear=newest[start][0].slice(0,4);drawList();renderNav();window.scrollTo(0,0)}
   $('prev').onclick=()=>move(-chunk);$('next').onclick=()=>move(chunk);
-  const c=D.counts;$('sourceText').textContent='Withings: '+c.withingsWeight+' pesate. Technogym: '+c.technogymWeight+' pesate e '+c.technogymBiometrics+' misure. Apple Salute: '+c.appleWeight+' pesate. Il battito è riportato solo quando coincide con la data e l’ora di una pesata della stessa fonte.';
+  const c=D.counts;$('sourceText').textContent='Withings: '+c.withingsWeight+' pesate. Technogym: '+c.technogymWeight+' pesate e '+c.technogymBiometrics+' misure. Apple Salute: '+c.appleWeight+' pesate. Gold’s Gym (InBody 270): '+(c.goldWeight||0)+' pesate. Il battito è riportato solo quando coincide con la data e l’ora di una pesata della stessa fonte.';
   $('app').hidden=false;$('loading').hidden=true;render();
   let timer;window.addEventListener('resize',()=>{clearTimeout(timer);if(trendMode)timer=setTimeout(drawTrend,120)});
 }
-function plot(a){const el=$('plot'),m=M[selected];graphPoints=[];if(!a.length){el.innerHTML='<div class="empty">Nessuna registrazione per questa selezione.</div>';$('legend').innerHTML='';$('stats').textContent='';return}const W=Math.max(270,Math.floor(el.getBoundingClientRect().width)),H=W<420?230:270,L=W<420?44:56,R=14,T=17,B=32;let lo=Infinity,hi=-Infinity;const by=new Map();for(const r of a){lo=Math.min(lo,r[1]);hi=Math.max(hi,r[1]);if(!by.has(r[2]))by.set(r[2],[]);by.get(r[2]).push(r)}const pad=(hi-lo)*.09||Math.max(.25,Math.abs(hi)*.02);lo-=pad;hi+=pad;const stamp=r=>dayNum(r[0])+((Number(r[0].slice(11,13))||0)*3600+(Number(r[0].slice(14,16))||0)*60+(Number(r[0].slice(17,19))||0))*1000;let t0=stamp(a[0]),t1=stamp(a.at(-1));if(t1===t0){t0-=432e5;t1+=432e5}const x=r=>L+(stamp(r)-t0)/(t1-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);let svg='<svg role="img" aria-label="'+safe(m.name)+' per origine" viewBox="0 0 '+W+' '+H+'">';for(let k=0;k<5;k++){const v=lo+k*(hi-lo)/4,Y=y(v);svg+='<path d="M'+L+' '+Y+'H'+(W-R)+'" stroke="#dfe2e2" stroke-dasharray="3 4"/><text x="'+(L-8)+'" y="'+(Y+4)+'" text-anchor="end" fill="#697172" font-size="11">'+fmt(v,Math.abs(hi-lo)<2?2:1)+'</text>'}const ticks=W<420?3:5;for(let j=0;j<ticks;j++){let t=t0+(t1-t0)*j/(ticks-1);const label=new Intl.DateTimeFormat('it-IT',{month:'short',...(t1-t0>365*864e5?{year:'2-digit'}:{day:'numeric'}),timeZone:'UTC'}).format(new Date(t));svg+='<text x="'+(L+(W-L-R)*j/(ticks-1))+'" y="'+(H-8)+'" text-anchor="'+(j===0?'start':j===ticks-1?'end':'middle')+'" font-size="11" fill="#697172">'+label+'</text>'}
+function plot(a){const el=$('plot'),m=M[selected];graphPoints=[];if(!a.length){el.innerHTML='<div class="empty">Nessuna registrazione per questa selezione.</div>';$('legend').innerHTML='';$('stats').textContent='';return}const W=Math.max(270,Math.floor(el.getBoundingClientRect().width)),H=W<420?230:270,L=W<420?44:56,R=14,T=17,B=32;let lo=Infinity,hi=-Infinity;const by=new Map();for(const r of a){const values=[r[1],...(r.readings||[]).filter(v=>v.gold).map(v=>v.weight)];lo=Math.min(lo,...values);hi=Math.max(hi,...values);if(!by.has(r[2]))by.set(r[2],[]);by.get(r[2]).push(r)}const pad=(hi-lo)*.09||Math.max(.25,Math.abs(hi)*.02);lo-=pad;hi+=pad;const stamp=r=>dayNum(r[0])+((Number(r[0].slice(11,13))||0)*3600+(Number(r[0].slice(14,16))||0)*60+(Number(r[0].slice(17,19))||0))*1000;let t0=stamp(a[0]),t1=stamp(a.at(-1));if(t1===t0){t0-=432e5;t1+=432e5}const x=r=>L+(stamp(r)-t0)/(t1-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);let svg='<svg role="img" aria-label="'+safe(m.name)+' per origine" viewBox="0 0 '+W+' '+H+'">';for(let k=0;k<5;k++){const v=lo+k*(hi-lo)/4,Y=y(v);svg+='<path d="M'+L+' '+Y+'H'+(W-R)+'" stroke="#dfe2e2" stroke-dasharray="3 4"/><text x="'+(L-8)+'" y="'+(Y+4)+'" text-anchor="end" fill="#697172" font-size="11">'+fmt(v,Math.abs(hi-lo)<2?2:1)+'</text>'}const ticks=W<420?3:5;for(let j=0;j<ticks;j++){let t=t0+(t1-t0)*j/(ticks-1);const label=new Intl.DateTimeFormat('it-IT',{month:'short',...(t1-t0>365*864e5?{year:'2-digit'}:{day:'numeric'}),timeZone:'UTC'}).format(new Date(t));svg+='<text x="'+(L+(W-L-R)*j/(ticks-1))+'" y="'+(H-8)+'" text-anchor="'+(j===0?'start':j===ticks-1?'end':'middle')+'" font-size="11" fill="#697172">'+label+'</text>'}
 let legend=[];const bs=[...new Set(a.map(r=>r.averages?null:D.origins[r[2]][0]))],one=bs.length===1;const hues=['#688b94','#978575','#737c81','#9a93a0','#77958b','#847c70','#86919f','#9a8585'];let ix=0;
 for(const [id,rs] of by){const b=id===null?0:D.origins[id][0],c=one&&by.size>1?hues[ix++%hues.length]:colors[b];if(one)legend.push([id===null?'Media giornaliera':D.origins[id][1],c]);let coords=rs.map(r=>[x(r),y(r[1])]);svg+='<path d="'+coords.map(([X,Y],i)=>(i?'L':'M')+X.toFixed(2)+' '+Y.toFixed(2)).join('')+'" fill="none" stroke="'+c+'" opacity="'+(one?.78:.58)+'" stroke-width="1.6"/>';for(let i=0;i<rs.length;i++){const [X,Y]=coords[i];graphPoints.push([X,Y,rs[i]]);if(rs.length<700)svg+='<circle cx="'+X.toFixed(2)+'" cy="'+Y.toFixed(2)+'" r="'+(rs.length>80?2.2:3.3)+'" fill="'+c+'"/>'}}
-if(!one)legend=bs.map(b=>[D.brands[b],colors[b]]);el.innerHTML=svg+'</svg><div class="tip" hidden></div>';const tip=el.lastChild;el.onpointermove=e=>{const box=el.firstChild.getBoundingClientRect(),X=(e.clientX-box.left)*W/box.width,Y=(e.clientY-box.top)*H/box.height;let best=null,min=900;for(const p of graphPoints){const v=(X-p[0])**2+(Y-p[1])**2;if(v<min){best=p;min=v}}if(!best){tip.hidden=true;return}const r=best[2];tip.textContent=shownDate(r[0],true)+'\n'+fmt(r[1])+' '+m.unit+' · '+(r.averages?'Media giornaliera':D.origins[r[2]][1]);tip.hidden=false;tip.style.left=Math.max(0,Math.min(box.width-tip.offsetWidth,best[0]+8))+'px';tip.style.top=Math.max(0,best[1]-50)+'px'};el.onpointerleave=()=>tip.hidden=true;$('legend').innerHTML=legend.map(([l,c])=>'<span>'+dot(c)+safe(l)+'</span>').join('');$('stats').textContent=fmt(a.length,0)+' valori visualizzati · '+fmt(a.reduce((s,r)=>s+r[3],0),0)+(a[0].averages?' pesate':' registrazioni di origine')}
+if(!one)legend=bs.map(b=>[D.brands[b],colors[b]]);
+const goldDays=a.filter(r=>r.gold);
+if(goldDays.length){
+  for(const day of goldDays){
+    for(const entry of day.readings.filter(v=>v.gold)){
+      const X=x(day),Y=y(entry.weight);
+      svg+='<circle cx="'+X+'" cy="'+Y+'" r="4.3" stroke="white" fill="'+colors[3]+'"/>';
+      graphPoints.unshift([X,Y,[entry.stamp,entry.weight,D.origins.findIndex(o=>o[0]===3),1]]);
+    }
+  }
+  legend.push(['Gold’s Gym · InBody 270',colors[3]]);
+}
+el.innerHTML=svg+'</svg><div class="tip" hidden></div>';const tip=el.lastChild;el.onpointermove=e=>{const box=el.firstChild.getBoundingClientRect(),X=(e.clientX-box.left)*W/box.width,Y=(e.clientY-box.top)*H/box.height;let best=null,min=900;for(const p of graphPoints){const v=(X-p[0])**2+(Y-p[1])**2;if(v<min){best=p;min=v}}if(!best){tip.hidden=true;return}const r=best[2];tip.textContent=shownDate(r[0],true)+'\n'+fmt(r[1])+' '+m.unit+' · '+(r.averages?'Media giornaliera':D.origins[r[2]][1]);tip.hidden=false;tip.style.left=Math.max(0,Math.min(box.width-tip.offsetWidth,best[0]+8))+'px';tip.style.top=Math.max(0,best[1]-50)+'px'};el.onpointerleave=()=>tip.hidden=true;$('legend').innerHTML=legend.map(([l,c])=>'<span>'+dot(c)+safe(l)+'</span>').join('');$('stats').textContent=fmt(a.length,0)+' valori visualizzati · '+fmt(a.reduce((s,r)=>s+r[3],0),0)+(a[0].averages?' pesate':' registrazioni di origine')}
 function csvDownload(){
   const m=M[selected],esc=t=>'"'+String(t).replaceAll('"','""')+'"';
   let lines;

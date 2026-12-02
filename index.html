@@ -253,10 +253,42 @@ function csvDownload(){
       ...filtered.map(r=>[r[0],m.name,String(r[1]).replace('.',','),m.unit,D.brands[D.origins[r[2]][0]],D.origins[r[2]][1],r[3],m.mode])];
   }
   const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(a=>a.map(esc).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=m.name.replace(/[^\p{L}\p{N}]+/gu,'-')+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+function mergeWithingsFeed(data, feed){
+  const origin=data.origins.findIndex(([brand,source])=>brand===0&&source==='Withings');
+  if(origin<0)throw new Error('Origine Withings assente');
+  const indexes=new Map();
+  for(const metric of data.metrics){
+    if(metric.group!=='Corpo'||metric.mode!=='Singole misure')continue;
+    const dates=new Set(metric.r.filter(row=>row[2]===origin).map(row=>row[0]));
+    indexes.set(JSON.stringify([metric.name,metric.unit]),{metric,dates});
+  }
+  const touched=new Set();
+  for(const [stamp,values] of feed){
+    for(const [name,unit,value] of values){
+      const index=indexes.get(JSON.stringify([name,unit]));
+      if(!index||index.dates.has(stamp)||!Number.isFinite(value))continue;
+      index.metric.r.push([stamp,value,origin,1]);
+      index.dates.add(stamp);
+      touched.add(index.metric);
+      if(name==='Peso'&&unit==='kg')data.counts.withingsWeight++;
+    }
+  }
+  for(const metric of touched)metric.r.sort((a,b)=>a[0].localeCompare(b[0]));
+}
 async function boot(){
   const response=await fetch('./misurazioni.json');
   if(!response.ok)throw new Error('Archivio delle pesate non disponibile');
   D=await response.json();
+  try{
+    const feed=await fetch('./withings-live.json',{cache:'no-cache'});
+    if(!feed.ok)throw new Error('Flusso non disponibile');
+    mergeWithingsFeed(D,await feed.json());
+  }catch{
+    const warning=document.createElement('p');
+    warning.className='note';warning.setAttribute('role','status');
+    warning.textContent='Aggiornamenti Withings non disponibili. Sono visibili le misure dell’ultimo archivio importato.';
+    $('records').before(warning);
+  }
   M=D.metrics;allMetrics=M.map((_,i)=>i).sort((i,j)=>M[i].name.localeCompare(M[j].name,'it'));opts($('brand'),[['all','Tutte le fonti'],...D.brands.map((s,i)=>[i,s])],'all');opts($('origin'),[['all','Tutte le origini'],...D.origins.map((s,i)=>[i,s]).filter(v=>v[1][0]===2).map(v=>[v[0],v[1][1]]).sort((a,b)=>a[1].localeCompare(b[1]))],'all');opts($('group'),[...new Set(M.map(m=>m.group))].map(s=>[s,s]),'Corpo');setMetricList(M.findIndex(m=>m.name==='Peso'&&m.unit==='kg'));$('periods').innerHTML=[[30,'30 g'],[90,'90 g'],[365,'1 anno'],[0,'Tutto'],[-1,'Date…']].map(([n,t])=>'<button data-days="'+n+'">'+t+'</button>').join('');$('periods').onclick=e=>{if(!e.target.dataset.days)return;if(+e.target.dataset.days===-1&&span!==-1&&!$('from').value){$('from').value=begin||iso(filtered[0]?.[0]||'');$('until').value=end}span=+e.target.dataset.days;render()};$('brand').onchange=()=>{$('originWrap').hidden=$('brand').value!=='2';$('origin').value='all';render()};$('origin').onchange=()=>{render()};$('group').onchange=()=>{setMetricList();render()};$('metric').onchange=()=>{selected=+$('metric').value;render()};for(const id of ['from','until'])$(id).onchange=()=>{render()};$('export').onclick=csvDownload;bindMinimal()}
 boot().catch(()=>{
   $('loading').textContent='Impossibile caricare le misurazioni. Ricarica la pagina per riprovare.';
